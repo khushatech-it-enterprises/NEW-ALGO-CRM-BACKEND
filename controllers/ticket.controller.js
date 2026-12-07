@@ -608,8 +608,14 @@ const buildCseClosePayload = async (ticket) => {
   if (clientId) query.company = clientId;
 
   const mainDataRecords = await MainData.find(query)
-    .populate("deviceDetails", "deviceId deviceType deviceModel")
-    .populate("simDetails", "simNumber mobileNumber")
+    .populate(
+      "deviceDetails",
+      "deviceId deviceManufacturer deviceModel deviceType warrantyPeriod warrantyStatus invoiceDate invoiceNumber deviceAge status isDefective"
+    )
+    .populate(
+      "simDetails",
+      "simNumber mobileNumber simProvider simOwner simType isSimActivated activationDate purchaseDate status isDefective"
+    )
     .populate("accessoryDetails", "accessoryType accessoryId");
 
   console.log("➡️➡️➡️ Main Records : ", mainDataRecords);
@@ -677,6 +683,31 @@ const buildCseClosePayload = async (ticket) => {
         simNumber: sim.simNumber || "",
         mobileNumber: sim.mobileNumber || "",
         deviceType: device.deviceType || device.deviceModel || "",
+        deviceDetails: {
+          deviceId: device.deviceId || "",
+          deviceManufacturer: device.deviceManufacturer || "",
+          deviceModel: device.deviceModel || "",
+          deviceType: device.deviceType || "",
+          warrantyPeriod: device.warrantyPeriod ?? null,
+          warrantyStatus: device.warrantyStatus || "",
+          invoiceDate: device.invoiceDate || null,
+          invoiceNumber: device.invoiceNumber || "",
+          deviceAge: device.deviceAge || "",
+          status: device.status || "",
+          isDefective: device.isDefective ?? false,
+        },
+        simDetails: {
+          simNumber: sim.simNumber || "",
+          mobileNumber: sim.mobileNumber || "",
+          simProvider: sim.simProvider || "",
+          simOwner: sim.simOwner || "",
+          simType: sim.simType || "",
+          isSimActivated: sim.isSimActivated ?? false,
+          activationDate: sim.activationDate || "",
+          purchaseDate: sim.purchaseDate || null,
+          status: sim.status || "",
+          isDefective: sim.isDefective ?? false,
+        },
         Temperature: hasTemperature,
         isDone: v.isDone ?? false,      // ← from freshTicket, not stale caller snapshot
         images: v.images || [],
