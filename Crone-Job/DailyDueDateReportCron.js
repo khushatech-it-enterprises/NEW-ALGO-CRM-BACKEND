@@ -5,7 +5,7 @@ const { generateDailyDueDateReport } = require('../utils/dailyDueDateReport');
 
 dotenv.config();
 
-const DEFAULT_RECIPIENTS = ['zaaves7@gmail.com', 'aaves.dev@gmail.com'];
+const DEFAULT_RECIPIENTS = ['hr@algotrack.in', 'hrd@algotrack.in'];
 
 let isReportRunning = false;
 let lastReportStatus = {
