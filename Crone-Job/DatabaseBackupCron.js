@@ -47,12 +47,20 @@ async function runDatabaseBackupSync() {
 
   if (!sourceUri) {
     console.error('❌ [DatabaseBackupCron] Source database URI is not set in environment.');
+    lastSyncStatus = { status: 'failed', lastRun: new Date().toISOString(), error: 'MISSING_SOURCE_URI' };
     return { success: false, reason: 'MISSING_SOURCE_URI' };
   }
 
   if (!targetUri) {
     console.warn('⚠️ [DatabaseBackupCron] CronJobsDBSTring is not set in .env. Backup skipped.');
+    lastSyncStatus = { status: 'failed', lastRun: new Date().toISOString(), error: 'MISSING_TARGET_URI' };
     return { success: false, reason: 'MISSING_TARGET_URI' };
+  }
+
+  if (sourceUri === targetUri) {
+    console.error('❌ [DatabaseBackupCron] Source and target database URIs are identical. Aborting.');
+    lastSyncStatus = { status: 'failed', lastRun: new Date().toISOString(), error: 'IDENTICAL_URIS' };
+    return { success: false, reason: 'IDENTICAL_URIS' };
   }
 
   isSyncRunning = true;
@@ -235,6 +243,11 @@ async function runDatabaseBackupSync() {
     return { success: true, summary };
   } catch (err) {
     console.error('❌ [DatabaseBackupCron] Fatal error in database backup sync:', err);
+    lastSyncStatus = {
+      status: 'failed',
+      lastRun: new Date().toISOString(),
+      error: err.message,
+    };
     return { success: false, error: err.message };
   } finally {
     isSyncRunning = false;
@@ -324,16 +337,20 @@ async function syncBatch(sourceBatch, targetColl) {
  * Timezone: 'Asia/Kolkata'
  *
  * SAFETY LOCK:
- * - Only runs automatically when NODE_ENV === 'production' OR ENABLE_DATABASE_BACKUP_CRON === 'true'.
- * - When running on local/dev machines, automatic 3 PM cron is DISABLED to protect
- *   live backup database from being overwritten with local test data.
+ * - Runs automatically when NODE_ENV === 'production', ENABLE_DATABASE_BACKUP_CRON === 'true',
+ *   or on Linux production hosts (process.platform === 'linux'), unless DISABLE_DATABASE_BACKUP_CRON === 'true'.
+ * - On local Windows dev machines with NODE_ENV=development, automatic 3 PM cron is DISABLED
+ *   so local test data is never pushed to the backup database.
  */
-const isProduction = process.env.NODE_ENV === 'production';
-const isExplicitlyEnabled = process.env.ENABLE_DATABASE_BACKUP_CRON === 'true';
+const isProduction = (process.env.NODE_ENV || '').trim() === 'production';
+const isExplicitlyEnabled = (process.env.ENABLE_DATABASE_BACKUP_CRON || '').trim() === 'true';
+const isExplicitlyDisabled = (process.env.DISABLE_DATABASE_BACKUP_CRON || '').trim() === 'true';
+const isLinuxServer = process.platform === 'linux';
+const cronEnabled = !isExplicitlyDisabled && (isProduction || isExplicitlyEnabled || isLinuxServer);
 
 let backupJob = null;
 
-if (isProduction || isExplicitlyEnabled) {
+if (cronEnabled) {
   backupJob = cron.schedule(
     '0 15 * * *',
     async () => {
@@ -353,7 +370,7 @@ if (isProduction || isExplicitlyEnabled) {
 } else {
   console.log('🛡️ [DatabaseBackupCron] LOCAL SAFETY LOCK ACTIVE:');
   console.log('   Automatic 3:00 PM backup cron is DISABLED locally so your local test data will NEVER be pushed to backup.');
-  console.log('   Live data backup only runs on your production server (where NODE_ENV=production or ENABLE_DATABASE_BACKUP_CRON=true).');
+  console.log('   Live data backup runs on production (NODE_ENV=production, Linux host, or ENABLE_DATABASE_BACKUP_CRON=true).');
 }
 
 // Support manual CLI invocation: node Crone-Job/DatabaseBackupCron.js --manual
@@ -368,5 +385,12 @@ if (require.main === module || process.argv.includes('--manual')) {
 module.exports = {
   backupJob,
   runDatabaseBackupSync,
-  getLastSyncStatus: () => lastSyncStatus,
+  getLastSyncStatus: () => ({
+    ...lastSyncStatus,
+    cronEnabled,
+    platform: process.platform,
+    nodeEnv: (process.env.NODE_ENV || '').trim() || 'unset',
+    hasSourceUri: Boolean(process.env.LIVE_SOURCE_DB_URI || process.env.MONGODB_URI),
+    hasTargetUri: Boolean(process.env.CronJobsDBSTring),
+  }),
 };
