@@ -3426,13 +3426,24 @@ const parseSalesRegisterDate = (value) => {
   else if (typeof value === "string") {
     const trimmed = value.trim();
 
-    // Format: DD/MM/YYYY or DD-MM-YYYY
+    // Format: DD/MM/YYYY, DD-MM-YYYY, or DD-MMM-YY (e.g. 01-Sep-26)
     const parts = trimmed.split(/[\/\-\.]/);
 
     if (parts.length === 3) {
       const day = parseInt(parts[0], 10);
-      const month = parseInt(parts[1], 10) - 1;
-      const year = parseInt(parts[2], 10);
+      const monthMap = {
+        jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5,
+        jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11,
+      };
+      const monthToken = parts[1].trim().toLowerCase().slice(0, 3);
+      const month =
+        monthMap[monthToken] !== undefined
+          ? monthMap[monthToken]
+          : parseInt(parts[1], 10) - 1;
+      let year = parseInt(parts[2], 10);
+      if (!isNaN(year) && year < 100) {
+        year += 2000;
+      }
 
       date = new Date(Date.UTC(year, month, day));
     } else {
@@ -3528,9 +3539,37 @@ const processSalesRegisterFile = async (
     throw new Error("Excel file doesn't have enough data rows");
   }
 
-  // Get actual headers from row 2 (index 1)
-  const headers = rawData[0] || [];
-  console.log("Headers found:", headers);
+  // Detect header row dynamically (supports Tally 'Sales Register' title rows + sub-header)
+  let headerRowIndex = 0;
+  for (let r = 0; r < Math.min(rawData.length, 15); r++) {
+    const row = rawData[r] || [];
+    const c0 = cleanString(row[0]).toLowerCase();
+    const c1 = cleanString(row[1]).toLowerCase();
+    if (c0 === "date" && (c1 === "particulars" || c1 === "company name")) {
+      headerRowIndex = r;
+      break;
+    }
+  }
+
+  const headers = rawData[headerRowIndex] || [];
+  console.log("Headers found at row", headerRowIndex + 1, ":", headers);
+
+  const normalizedHeaders = headers.map((h) => cleanString(h).toLowerCase());
+  const debitColIdx = normalizedHeaders.findIndex((h) => h === "debit");
+  const creditColIdx = normalizedHeaders.findIndex((h) => h === "credit");
+  const isDebitCreditFormat = debitColIdx !== -1 || creditColIdx !== -1;
+
+  let dataStartIndex = headerRowIndex + 1;
+  if (dataStartIndex < rawData.length) {
+    const nextRow = rawData[dataStartIndex] || [];
+    const nextFirstCell = cleanString(nextRow[0]);
+    const hasAmountSubheader = nextRow.some(
+      (cell) => cleanString(cell).toLowerCase() === "amount",
+    );
+    if (!nextFirstCell && hasAmountSubheader) {
+      dataStartIndex++;
+    }
+  }
 
   // --- Fetch existing invoices from DB once (for duplicate check) ---
   const existingInvoices = await SalesRegisterSample.find(
@@ -3538,13 +3577,17 @@ const processSalesRegisterFile = async (
     { invoiceNo: 1, invoiceDate: 1, gstinUin: 1 },
   );
   const existingKeys = new Set(
-    existingInvoices.map(
-      (doc) => `${doc.invoiceNo}_${doc.invoiceDate}_${doc.gstinUin}`,
-    ),
+    existingInvoices.map((doc) => {
+      const d =
+        doc.invoiceDate instanceof Date
+          ? doc.invoiceDate.toISOString().split("T")[0]
+          : doc.invoiceDate;
+      return `${doc.invoiceNo}_${d}_${doc.gstinUin || ""}`;
+    }),
   );
 
-  // Process data rows starting from row 3 (index 2)
-  for (let i = 1; i < rawData.length; i++) {
+  // Process data rows
+  for (let i = dataStartIndex; i < rawData.length; i++) {
     try {
       const rowData = rawData[i];
       const rowNum = i + 1;
@@ -3587,70 +3630,79 @@ const processSalesRegisterFile = async (
       console.log(`Row ${rowNum} mapped data:`, rowObject);
       console.log(`Row ${rowNum} raw data:`, rawRowObject);
 
-      // Extract data based on column positions (since headers might not map correctly)
-      // Using the actual column positions from your Excel structure
-      const document = {
-        // Column A: Date (index 0)
-        invoiceDate: parseSalesRegisterDate(rowData[0]),
+      // Extract data based on detected Excel format (Debit/Credit format vs legacy format)
+      const document = isDebitCreditFormat
+        ? {
+            invoiceDate: parseSalesRegisterDate(rowData[0]),
+            companyName: cleanString(rowData[1]),
+            voucherType: cleanString(rowData[2]),
+            invoiceNo: cleanString(rowData[3]),
+            gstinUin: "",
+            debit: cleanNumber(rowData[debitColIdx !== -1 ? debitColIdx : 4]),
+            credit: cleanNumber(rowData[creditColIdx !== -1 ? creditColIdx : 5]),
+            uploadedAt: now,
+            uploadedBy: uploadedBy,
+            sourceFileName: fileName,
+          }
+        : {
+            // Column A: Date (index 0)
+            invoiceDate: parseSalesRegisterDate(rowData[0]),
 
-        // Column B: Particulars (index 1)
-        companyName: cleanString(rowData[1]),
+            // Column B: Particulars (index 1)
+            companyName: cleanString(rowData[1]),
 
-        // Column C: Voucher Type (index 2)
-        voucherType: cleanString(rowData[2]),
+            // Column C: Voucher Type (index 2)
+            voucherType: cleanString(rowData[2]),
 
-        // Column D: Voucher No. (index 3)
-        invoiceNo: cleanString(rowData[3]),
+            // Column D: Voucher No. (index 3)
+            invoiceNo: cleanString(rowData[3]),
 
-        // Column E: GSTIN/UIN (index 4)
-        gstinUin: cleanString(rowData[4]),
+            // Column E: GSTIN/UIN (index 4)
+            gstinUin: cleanString(rowData[4]),
 
-        // Column F: Gross Total (index 5)
-        grossTotal: cleanNumber(rowData[5]),
+            // Column F: Gross Total (index 5)
+            grossTotal: cleanNumber(rowData[5]),
 
-        // Column G: INSTALLATION AND SERVICE CHARGES (index 6)
-        installationAndServiceCharges: cleanNumber(rowData[6]),
+            // Column G: INSTALLATION AND SERVICE CHARGES (index 6)
+            installationAndServiceCharges: cleanNumber(rowData[6]),
 
-        // Column H: OUTPUT IGST 18 % (index 7)
-        outputIGST18: cleanNumber(rowData[7]),
+            // Column H: OUTPUT IGST 18 % (index 7)
+            outputIGST18: cleanNumber(rowData[7]),
 
-        // Column I: Courier Services (index 8)
-        courierServices: cleanNumber(rowData[8]),
+            // Column I: Courier Services (index 8)
+            courierServices: cleanNumber(rowData[8]),
 
-        // Column J: OUTPUT CGST 9% (index 9)
-        outputCGST9: cleanNumber(rowData[9]),
+            // Column J: OUTPUT CGST 9% (index 9)
+            outputCGST9: cleanNumber(rowData[9]),
 
-        // Column K: OUTPUT SGST 9% (index 10)
-        outputSGST9: cleanNumber(rowData[10]),
+            // Column K: OUTPUT SGST 9% (index 10)
+            outputSGST9: cleanNumber(rowData[10]),
 
-        // Column L: Dedicated Telecaller March 2025 (index 11)
-        // dedicatedTelecallerMonth1: cleanString(rowData[11]),
-        dedicatedTelecallerMonth1: cleanNumber(rowData[11]),
+            // Column L: Dedicated Telecaller March 2025 (index 11)
+            dedicatedTelecallerMonth1: cleanNumber(rowData[11]),
 
-        // Column M: Dedicated Telecaller April 2025 (index 12)
-        // dedicatedTelecallerMonth2: cleanString(rowData[12]),
-        dedicatedTelecallerMonth2: cleanNumber(rowData[12]),
+            // Column M: Dedicated Telecaller April 2025 (index 12)
+            dedicatedTelecallerMonth2: cleanNumber(rowData[12]),
 
-        // Column N: Discount (index 13)
-        discount: cleanNumber(rowData[13]),
+            // Column N: Discount (index 13)
+            discount: cleanNumber(rowData[13]),
 
-        // Column O: ACCOMMODATION & FOOD SERVICES (index 14)
-        accommodationAndFoodServices: cleanNumber(rowData[14]),
+            // Column O: ACCOMMODATION & FOOD SERVICES (index 14)
+            accommodationAndFoodServices: cleanNumber(rowData[14]),
 
-        // Column P: Service done on 1st and 2nd July (index 15)
-        serviceDoneOn1stAnd2nd: cleanNumber(rowData[15]),
+            // Column P: Service done on 1st and 2nd July (index 15)
+            serviceDoneOn1stAnd2nd: cleanNumber(rowData[15]),
 
-        // Column Q: CAMPGN-RETROFT-EXPTRANSPORTATION-CHGS (index 16)
-        campaignRetrofitTransportCharges: cleanNumber(rowData[16]),
+            // Column Q: CAMPGN-RETROFT-EXPTRANSPORTATION-CHGS (index 16)
+            campaignRetrofitTransportCharges: cleanNumber(rowData[16]),
 
-        // Column R: Total Revenue (index 17)
-        // totalRevenue: cleanNumber(rowData[17]),
-        totalRevenue: calculateTotalRevenue(rowData),
+            // Column R: Total Revenue (index 17)
+            totalRevenue: calculateTotalRevenue(rowData),
 
-        uploadedAt: now,
-        uploadedBy: uploadedBy,
-        sourceFileName: fileName,
-      };
+            uploadedAt: now,
+            uploadedBy: uploadedBy,
+            sourceFileName: fileName,
+          };
 
       console.log(`Row ${rowNum} processed document:`, document);
 
@@ -3913,12 +3965,25 @@ const getSalesRegisters = async function (req, res) {
 
     // Check for payment received for each record
     const invoiceNos = rawData.map((d) => d.invoiceNo).filter(Boolean);
-    const payments = await ClientpaymentCollection.find(
-      {
-        invoiceNo: { $in: invoiceNos },
-      },
-      "invoiceNo",
-    ).lean();
+    const invoiceLookupValues = [];
+    for (const no of invoiceNos) {
+      const str = String(no).trim();
+      if (!str) continue;
+      invoiceLookupValues.push(str);
+      const num = Number(str);
+      if (!Number.isNaN(num) && Number.isFinite(num)) {
+        invoiceLookupValues.push(num);
+      }
+    }
+
+    const payments = invoiceLookupValues.length
+      ? await ClientpaymentCollection.collection
+          .find(
+            { invoiceNo: { $in: invoiceLookupValues } },
+            { projection: { invoiceNo: 1 } },
+          )
+          .toArray()
+      : [];
 
     const paidInvoices = new Set();
     payments.forEach((p) => {

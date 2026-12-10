@@ -60,6 +60,12 @@ const SalesRegisterSampleSchema = new mongoose.Schema(
     totalRevenue: {
       type: Number
     },
+    debit: {
+      type: Number
+    },
+    credit: {
+      type: Number
+    },
 
     // metadata
     uploadedAt: { type: Date, default: Date.now },

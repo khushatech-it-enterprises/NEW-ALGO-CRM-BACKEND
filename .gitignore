@@ -19,6 +19,7 @@ Thumbs.db
 .env.*
 Steps.txt
 Migration
+L100toL400
 
 # Build output
 dist/

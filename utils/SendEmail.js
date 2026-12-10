@@ -5,6 +5,7 @@ const sendEmail = ({
   subject,
   html,
   text,
+  attachments,
   fromName = "AlgoMatix",
   fromEmail = process.env.EMAIL_USER, // should be algo.crm@algotrack.in
 }) => {
@@ -34,6 +35,7 @@ const sendEmail = ({
       subject,
       html,
       text,
+      ...(Array.isArray(attachments) && attachments.length > 0 ? { attachments } : {}),
     };
 
     // (Optional) verify connection/auth before sending

@@ -8,6 +8,7 @@ const ticketModel = require('./models/ticket.model');
 const { default: mongoose } = require('mongoose');
 const cronjob = require("./Crone-Job/MonthlyMarginCron");
 const databaseBackupCron = require("./Crone-Job/DatabaseBackupCron");
+const dailyDueDateReportCron = require("./Crone-Job/DailyDueDateReportCron");
 
 dotenv.config();
 connectDB();
@@ -90,6 +91,7 @@ app.use('/api/accessoryType', require('./routes/accessoryType.route'));  // Acce
 app.use('/api/simType', require('./routes/simType.route'));  // SIM Type Route
 app.use('/api/swaps', require('./routes/defectiveItemSwap.route'));  // Spare Device Swap Route
 app.use('/api/backup', require('./routes/backup.route')); // Database Backup Route
+app.use('/api/daily-report', require('./routes/dailyReport.route')); // Daily Due-Date Report Route
 app.use('/api/cse-group', require('./routes/cseGroup.route')); // CSE Group Master Route
 
 
@@ -104,3 +106,4 @@ app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
 
 cronjob;
 databaseBackupCron;
+dailyDueDateReportCron;
